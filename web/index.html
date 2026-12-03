@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Global Currency Converter (Offline Java OOP)</title>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+    <main class="container">
+        <header class="header">
+            <h1>Global Currency Converter</h1>
+            <p class="subtitle">
+                100% Offline Java OOP Engine &bull; USD Triangulation
+                (<span id="statsBadge">Loading dataset...</span>)
+            </p>
+            <p class="notice">
+                Static reference rates dated <strong id="datasetDate">2 December 2026</strong> — for educational use, not live market quotes.
+            </p>
+        </header>
+
+        <section class="card converter-card">
+            <h2>Convert Currency</h2>
+            <form id="convertForm" class="converter-form">
+                <div class="field">
+                    <label for="amountInput">Amount</label>
+                    <input id="amountInput" type="number" step="any" min="0" value="15" placeholder="Enter amount" required>
+                </div>
+
+                <div class="currency-row">
+                    <div class="field">
+                        <label for="sourceSelect">Source Currency</label>
+                        <select id="sourceSelect"></select>
+                    </div>
+
+                    <button type="button" id="swapBtn" class="swap-btn" title="Swap currencies">&#8644;</button>
+
+                    <div class="field">
+                        <label for="targetSelect">Target Currency</label>
+                        <select id="targetSelect"></select>
+                    </div>
+                </div>
+
+                <button type="submit" class="primary-btn">Convert</button>
+            </form>
+
+            <div id="errorBox" class="alert error hidden"></div>
+
+            <div id="resultBox" class="result-box hidden">
+                <div class="result-main" id="resultMain"></div>
+                <div class="result-details">
+                    <div><span>USD Equivalent:</span> <strong id="usdEquivalent"></strong></div>
+                    <div><span>Source Reference Rate:</span> <strong id="sourceRateText"></strong></div>
+                    <div><span>Target Reference Rate:</span> <strong id="targetRateText"></strong></div>
+                    <div><span>Formula:</span> <code>Amount &divide; Source Rate &times; Target Rate</code></div>
+                </div>
+            </div>
+        </section>
+
+        <section class="card">
+            <div class="explorer-header">
+                <h2>Supported Countries &amp; Currencies</h2>
+                <input id="searchInput" type="search" placeholder="Search country, ISO code, or currency (e.g. India, EUR, XAF)...">
+            </div>
+            <p class="helper-text">Click <strong>Use Source</strong> or <strong>Use Target</strong> on any country to load its currency into the converter.</p>
+
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Country</th>
+                            <th>ISO</th>
+                            <th>Official Currency</th>
+                            <th>Code</th>
+                            <th>1 USD =</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="countryTableBody"></tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        const sourceSelect = document.getElementById("sourceSelect");
+        const targetSelect = document.getElementById("targetSelect");
+        const amountInput = document.getElementById("amountInput");
+        const convertForm = document.getElementById("convertForm");
+        const swapBtn = document.getElementById("swapBtn");
+        const resultBox = document.getElementById("resultBox");
+        const errorBox = document.getElementById("errorBox");
+        const searchInput = document.getElementById("searchInput");
+        const countryTableBody = document.getElementById("countryTableBody");
+
+        let allCountries = [];
+        let currencyMap = {};
+
+        async function loadDataset() {
+            const res = await fetch("/api/data");
+            const data = await res.json();
+
+            document.getElementById("datasetDate").textContent = data.datasetDate;
+            document.getElementById("statsBadge").textContent =
+                `${data.countryCount} Countries & Territories | ${data.currencyCount} Currencies`;
+
+            data.currencies.forEach(c => {
+                currencyMap[c.code] = c;
+                const label = c.available
+                    ? `${c.code} - ${c.name}`
+                    : `${c.code} - ${c.name} (Rate Unavailable)`;
+
+                sourceSelect.add(new Option(label, c.code));
+                targetSelect.add(new Option(label, c.code));
+            });
+
+            sourceSelect.value = "GBP";
+            targetSelect.value = "INR";
+
+            allCountries = data.countries;
+            renderCountries(allCountries);
+            await runConversion();
+        }
+
+        async function runConversion() {
+            errorBox.classList.add("hidden");
+
+            const from = sourceSelect.value;
+            const to = targetSelect.value;
+            const amount = amountInput.value.trim();
+
+            const params = new URLSearchParams({ from, to, amount });
+            const res = await fetch(`/api/convert?${params.toString()}`);
+            const data = await res.json();
+
+            if (!res.ok) {
+                resultBox.classList.add("hidden");
+                errorBox.textContent = data.error || "Conversion failed.";
+                errorBox.classList.remove("hidden");
+                return;
+            }
+
+            document.getElementById("resultMain").textContent =
+                `${data.formattedSourceAmount} ${data.sourceCode} = ${data.formattedConvertedAmount} ${data.targetCode}`;
+            document.getElementById("usdEquivalent").textContent =
+                `${data.formattedUsdEquivalent} USD (exact: ${data.usdEquivalentExact} USD)`;
+            document.getElementById("sourceRateText").textContent =
+                `1 USD = ${data.sourceRate} ${data.sourceCode}`;
+            document.getElementById("targetRateText").textContent =
+                `1 USD = ${data.targetRate} ${data.targetCode}`;
+
+            resultBox.classList.remove("hidden");
+        }
+
+        function renderCountries(list) {
+            countryTableBody.innerHTML = "";
+            if (list.length === 0) {
+                const row = document.createElement("tr");
+                row.innerHTML = `<td colspan="6" class="empty-row">No matching countries found.</td>`;
+                countryTableBody.appendChild(row);
+                return;
+            }
+
+            const fragment = document.createDocumentFragment();
+            list.forEach(country => {
+                const cur = currencyMap[country.currencyCode];
+                const rateText = cur && cur.available ? cur.rate : "Unavailable";
+                const tr = document.createElement("tr");
+                tr.innerHTML = `
+                    <td>${escapeHtml(country.name)}</td>
+                    <td><code>${escapeHtml(country.alpha2)} / ${escapeHtml(country.alpha3)}</code></td>
+                    <td>${escapeHtml(country.currencyName)}</td>
+                    <td><strong>${escapeHtml(country.currencyCode)}</strong></td>
+                    <td>${escapeHtml(rateText)}</td>
+                    <td class="action-cell">
+                        <button type="button" class="mini-btn" data-role="source" data-code="${escapeHtml(country.currencyCode)}">Source</button>
+                        <button type="button" class="mini-btn" data-role="target" data-code="${escapeHtml(country.currencyCode)}">Target</button>
+                    </td>
+                `;
+                fragment.appendChild(tr);
+            });
+            countryTableBody.appendChild(fragment);
+        }
+
+        function escapeHtml(text) {
+            return String(text)
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;");
+        }
+
+        convertForm.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            await runConversion();
+        });
+
+        swapBtn.addEventListener("click", async () => {
+            const temp = sourceSelect.value;
+            sourceSelect.value = targetSelect.value;
+            targetSelect.value = temp;
+            await runConversion();
+        });
+
+        searchInput.addEventListener("input", () => {
+            const q = searchInput.value.trim().toLowerCase();
+            if (!q) {
+                renderCountries(allCountries);
+                return;
+            }
+            const filtered = allCountries.filter(c =>
+                c.name.toLowerCase().includes(q) ||
+                c.alpha2.toLowerCase().includes(q) ||
+                c.alpha3.toLowerCase().includes(q) ||
+                c.currencyCode.toLowerCase().includes(q) ||
+                c.currencyName.toLowerCase().includes(q)
+            );
+            renderCountries(filtered);
+        });
+
+        countryTableBody.addEventListener("click", async (e) => {
+            const btn = e.target.closest("button[data-code]");
+            if (!btn) return;
+            const code = btn.getAttribute("data-code");
+            if (btn.getAttribute("data-role") === "source") {
+                sourceSelect.value = code;
+            } else {
+                targetSelect.value = code;
+            }
+            await runConversion();
+            window.scrollTo({ top: 0, behavior: "smooth" });
+        });
+
+        loadDataset();
+    </script>
+</body>
+</html>
