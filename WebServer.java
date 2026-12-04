@@ -26,16 +26,14 @@ public class WebServer {
     private static final int DEFAULT_PORT = 8080;
 
     public static void main(String[] args) throws IOException {
-        int port = DEFAULT_PORT;
-        if (args.length > 0) {
-            port = Integer.parseInt(args[0]);
-        }
+        int port = resolvePort(args);
 
         CurrencyRepository repository = new CurrencyRepository();
         CurrencyConverter converter = new CurrencyConverter();
         Path webDir = Paths.get("web").toAbsolutePath();
 
-        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
+        // Bind to all interfaces (0.0.0.0) so cloud platforms like Render can route traffic to the container.
+        HttpServer server = HttpServer.create(new InetSocketAddress(port), 0);
 
         server.createContext("/", exchange -> handleStatic(exchange, webDir, "index.html", "text/html; charset=utf-8"));
         server.createContext("/styles.css", exchange -> handleStatic(exchange, webDir, "styles.css", "text/css; charset=utf-8"));
@@ -45,13 +43,29 @@ public class WebServer {
         server.setExecutor(null);
         server.start();
 
-        System.out.println("Global Currency Converter Web UI running at: http://localhost:" + port);
+        System.out.println("Global Currency Converter Web UI running at: http://0.0.0.0:" + port);
+        System.out.println("Local access: http://localhost:" + port);
         System.out.println("Press Ctrl+C to stop the server.");
+    }
+
+    /**
+     * Resolves the listening port from CLI argument, PORT environment variable (Render), or default 8080.
+     */
+    private static int resolvePort(String[] args) {
+        if (args.length > 0 && args[0] != null && !args[0].trim().isEmpty()) {
+            return Integer.parseInt(args[0].trim());
+        }
+        String envPort = System.getenv("PORT");
+        if (envPort != null && !envPort.trim().isEmpty()) {
+            return Integer.parseInt(envPort.trim());
+        }
+        return DEFAULT_PORT;
     }
 
     private static void handleStatic(HttpExchange exchange, Path webDir,
                                      String fileName, String contentType) throws IOException {
-        if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+        String method = exchange.getRequestMethod();
+        if (!"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method)) {
             sendResponse(exchange, 405, "text/plain; charset=utf-8", "Method Not Allowed");
             return;
         }
@@ -62,6 +76,11 @@ public class WebServer {
         }
         byte[] bytes = Files.readAllBytes(file);
         exchange.getResponseHeaders().set("Content-Type", contentType);
+        if ("HEAD".equalsIgnoreCase(method)) {
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+            return;
+        }
         exchange.sendResponseHeaders(200, bytes.length);
         try (OutputStream os = exchange.getResponseBody()) {
             os.write(bytes);
